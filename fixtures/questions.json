@@ -1,0 +1,10 @@
+[
+  { "question": "Which lending desk example stops two readers checking out the same item?", "expectedBookIds": ["b01"] },
+  { "question": "What should I read about processing a message again after a worker restart?", "expectedBookIds": ["b02"] },
+  { "question": "Which title deals with stopping work when a browser goes away?", "expectedBookIds": ["b03"] },
+  { "question": "How can I suggest related titles without recommending the same book?", "expectedBookIds": ["b04"] },
+  { "question": "Which books deal with concurrent claims on one scarce resource?", "expectedBookIds": ["b01", "b05"] },
+  { "question": "How do I grow a small herb garden indoors?", "expectedBookIds": ["b06"] },
+  { "question": "Which title explains violin tuning?", "expectedBookIds": [] },
+  { "question": "What is the author's private phone number?", "expectedBookIds": [] }
+]

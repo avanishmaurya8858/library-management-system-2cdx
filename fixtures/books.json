@@ -1,0 +1,38 @@
+[
+  {
+    "id": "b01",
+    "title": "The Last Copy",
+    "author": "Nira Shah",
+    "summary": "A lending desk uses PostgreSQL transactions and a partial unique index to prevent two people borrowing the same physical book. Includes a concurrent checkout exercise."
+  },
+  {
+    "id": "b02",
+    "title": "Messages After Midnight",
+    "author": "Ari Das",
+    "summary": "A Kafka worker recovers from a crash. A transactional outbox and idempotent consumers keep repeated deliveries from creating duplicate reminders."
+  },
+  {
+    "id": "b03",
+    "title": "Streams on a Slow Link",
+    "author": "Pia Sen",
+    "summary": "A Node.js team streams answers over server-sent events. The examples cover backpressure, browser disconnects and cancelling upstream requests."
+  },
+  {
+    "id": "b04",
+    "title": "Finding Related Stories",
+    "author": "Dev Rao",
+    "summary": "An introduction to text embeddings and nearest-neighbour retrieval with Elasticsearch. The final exercise recommends similar books and excludes the original title."
+  },
+  {
+    "id": "b05",
+    "title": "Two Tickets, One Seat",
+    "author": "Nira Shah",
+    "summary": "A theatre prevents double booking during simultaneous seat reservations. Worked examples compare PostgreSQL row locks, constraints and idempotent retries."
+  },
+  {
+    "id": "b06",
+    "title": "Windowsill Basil",
+    "author": "Ira Roy",
+    "summary": "A guide to growing herbs in small apartments, with a weekly watering checklist and tips for placing pots near sunlight."
+  }
+]

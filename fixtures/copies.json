@@ -1,0 +1,9 @@
+[
+  { "id": "c01", "bookId": "b01" },
+  { "id": "c02", "bookId": "b02" },
+  { "id": "c03", "bookId": "b03" },
+  { "id": "c04", "bookId": "b04" },
+  { "id": "c05", "bookId": "b05" },
+  { "id": "c06", "bookId": "b06" },
+  { "id": "c07", "bookId": "b02" }
+]
