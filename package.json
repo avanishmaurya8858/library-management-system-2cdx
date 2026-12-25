@@ -1,0 +1,43 @@
+{
+  "name": "library-management",
+  "private": true,
+  "engines": {
+    "node": "24.x"
+  },
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "local:setup": "node tools/local-setup.mjs",
+    "db:setup": "node tools/setup-roles.mjs",
+    "dev:gateway": "node --conditions=library-source --import tsx apps/gateway/src/server.ts",
+    "dev:auth": "node --conditions=library-source --import tsx apps/auth/src/server.ts",
+    "dev:user": "node --conditions=library-source --import tsx apps/user/src/server.ts",
+    "dev:catalog": "node --conditions=library-source --import tsx apps/catalog/src/server.ts",
+    "db:migrate": "node --conditions=library-source --import tsx apps/catalog/src/database/migrate.ts && node --conditions=library-source --import tsx apps/auth/src/migrate.ts && node --conditions=library-source --import tsx apps/user/src/migrate.ts",
+    "db:seed": "node --conditions=library-source --import tsx apps/catalog/src/database/seed.ts",
+    "db:seed:librarian": "node --conditions=library-source --import tsx apps/auth/src/librarian.ts",
+    "lint": "eslint apps packages tests",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run build --workspaces --if-present",
+    "test": "jest --runInBand tests/unit",
+    "test:integration": "jest --runInBand tests/integration"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/express": "^5.0.0",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "@types/supertest": "^6.0.0",
+    "eslint": "^10.17.0",
+    "jest": "^30.2.0",
+    "supertest": "^7.1.4",
+    "ts-jest": "^29.4.5",
+    "tsx": "^4.20.6",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.46.0",
+    "@types/jsonwebtoken": "^9.0.10"
+  }
+}

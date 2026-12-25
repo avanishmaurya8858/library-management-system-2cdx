@@ -1,0 +1,30 @@
+name: library-management
+services:
+  postgres:
+    image: postgres:17-alpine@sha256:b0f9560a2de083e2cc7382e75f808c7381a32852a7ec49117deedb300e552b24
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      CATALOG_PASSWORD: ${CATALOG_PASSWORD:?Set CATALOG_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:${CATALOG_DB_PORT:-5433}:5432"
+    volumes:
+      - catalog-data:/var/lib/postgresql/data
+      - ./apps/catalog/database/init.sql:/docker-entrypoint-initdb.d/01-catalog.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "catalog", "-d", "library_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine@sha256:858f009f9709ce576febc734aa78b8f6d624b82571f9ddb6bda4377c833b3499
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-6380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+
+volumes:
+  catalog-data:

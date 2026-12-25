@@ -1,0 +1,19 @@
+{
+  "name": "@library/runtime",
+  "private": true,
+  "type": "commonjs",
+  "exports": {
+    "types": "./src/index.ts",
+    "library-source": "./src/index.ts",
+    "default": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "zod": "^4.1.12",
+    "@library/contracts": "*",
+    "express": "^5.1.0",
+    "pg": "^8.16.3"
+  }
+}
