@@ -18,14 +18,14 @@ One repository, nine independently runnable applications. Each owner controls it
 | search | 3007 | Elasticsearch projection, embeddings, recommendations and catalog Q&A | 06 |
 | report | 3008 | Rebuildable loan and fine aggregates | 07 |
 
-The gateway counts as one service. The model adapter runs inside Search. A relay or consumer can run as a worker of its owning service. PostgreSQL, Redis, Kafka, Elasticsearch, Prometheus and Grafana are infrastructure.
+The gateway counts as one service. The model adapter runs inside Search. A relay or consumer can run as a worker of its owning service. PostgreSQL, Redis, RabbitMQ, Elasticsearch, Prometheus and Grafana are infrastructure.
 
 ## Request and event paths
 
 1. A reader opens a title through Gateway. Catalog supplies metadata. Borrowing supplies physical availability. Search and Report may lag behind.
 2. The member signs in. Gateway authenticates protected requests, strips untrusted identity headers and forwards a verifiable identity. Each service enforces ownership and permissions. User can create or update a profile independently from login.
 3. Borrowing checks Fine eligibility with a bounded timeout once phase 05 exists. It performs this call before its transaction. A completed idempotent retry should replay the stored result even if Fine has since gone offline.
-4. Borrowing stores a loan and an outbox event in one database transaction. A relay publishes committed events to Kafka. A separate consumer group for each downstream service allows each group to process the same event.
+4. Borrowing stores a loan and an outbox event in one database transaction. A relay publishes committed events to RabbitMQ. Each downstream service binds its own durable queue to receive a copy of the event.
 5. Returning a copy ends the loan immediately. Fine consumes the return, computes the fee and publishes its own event. Notification and Report consume the appropriate events. Returning a book remains available during a Fine outage.
 6. Catalog changes feed Search. GraphQL resolvers in Gateway call Catalog and Search over REST. For Q&A the gateway passes through a stream from Search. Search retrieves evidence and sends only public catalog excerpts to the configured model.
 
@@ -71,7 +71,7 @@ Use UTF-8 JSON and `{ "error": { "code": "...", "message": "..." } }` for client
 
 ## Event contracts
 
-Use versioned event types and one topic per domain. A sample message on `library.loans.v1` follows.
+Use versioned event types and one exchange per domain. A sample message on `library.loans.v1` follows.
 
 ```json
 {
@@ -92,7 +92,7 @@ Use versioned event types and one topic per domain. A sample message on `library
 }
 ```
 
-| Topic and key | Types | Subscribers |
+| Exchange and routing key | Types | Subscribers |
 | --- | --- | --- |
 | library.loans.v1 / loanId | LoanOpened.v1, LoanReturned.v1 | Notification, Report, Fine for returns |
 | library.fines.v1 / fineId | FineAssessed.v1 | Notification, Report |
@@ -103,7 +103,7 @@ Keep event IDs stable on retry. Preserve per-aggregate order in the relay. Each 
 ## Technical references
 
 - [PostgreSQL partial unique indexes](https://www.postgresql.org/docs/current/indexes-partial.html)
-- [Kafka delivery semantics](https://kafka.apache.org/41/design/design/)
+- [RabbitMQ consumer acknowledgements and publisher confirms](https://www.rabbitmq.com/docs/confirms)
 - [Refresh token rotation, RFC 9700 §4.14](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)
 - [Elasticsearch vector retrieval](https://www.elastic.co/docs/solutions/search/vector/knn)
 - [Example streaming model API](https://developers.openai.com/api/docs/guides/streaming-responses/)

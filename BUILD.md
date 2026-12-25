@@ -89,26 +89,26 @@ is unsafe. Record results and reproducible commands.
 
 **Check** — The supplied two-member test exercises the public API. The separate database test must independently check persisted rows.
 
-## Phase 04 · Kafka and the notification inbox
+## Phase 04 · RabbitMQ and the notification inbox
 
 **Goal** — A committed checkout survives a broker outage and a retry creates one notification.
 
 ```text
-Implement phase 04 only. Add a local single-broker Kafka setup to Compose,
+Implement phase 04 only. Add a local single-broker RabbitMQ setup to Compose,
 versioned contracts and an outbox in Borrowing. Write each loan event
 inside the same transaction as the loan. Publish committed rows through a
 relay that preserves per-loan order, uses stable event IDs, retries with
 bounded backoff and marks delivery only after broker acknowledgement.
 
 Implement apps/notification with an authenticated in-app inbox. Store
-one inbox item per event and recipient. Commit consumer offsets after
+one inbox item per event and recipient. Acknowledge deliveries after
 the durable effect. Provide a retry limit, dead-letter handling and
 a documented replay procedure. Keep the demo local with no email or SMS.
 
 Test rollback without an event, checkout during broker downtime, delayed
 delivery after restart, and duplicate delivery after a simulated crash
 between publishing and marking the row sent. Test invalid messages.
-Trace one event by correlation ID from request to inbox. Use real Kafka
+Trace one event by correlation ID from request to inbox. Use real RabbitMQ
 and PostgreSQL for integration. Update the evidence.
 ```
 

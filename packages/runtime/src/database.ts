@@ -5,7 +5,7 @@ import { localPort, setting } from './config';
 import { errorCode, log } from './http';
 
 export type Database = 'library_dev' | 'library_test';
-type Owner = 'catalog' | 'auth' | 'profile';
+type Owner = 'catalog' | 'auth' | 'profile' | 'borrowing' | 'notification';
 
 export function databasePool(owner: Owner, database: Database) {
   const pool = new Pool({
@@ -49,7 +49,7 @@ export async function transaction<T>(pool: Pool, work: (client: PoolClient) => P
 
 export async function migrateSchema(client: PoolClient, owner: Owner, directory: string) {
   // Schema names are fixed service constants, never supplied in HTTP requests.
-  const lock = { catalog: 3004, auth: 3001, profile: 3002 }[owner];
+  const lock = { catalog: 3004, auth: 3001, profile: 3002, borrowing: 3003, notification: 3006 }[owner];
   await client.query('SELECT pg_advisory_xact_lock($1)', [lock]);
   await client.query(`
     CREATE TABLE IF NOT EXISTS ${owner}.schema_migrations (

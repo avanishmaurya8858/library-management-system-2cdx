@@ -13,8 +13,17 @@ import { createUser } from '../../apps/user/src/app';
 import { migrate as migrateUser } from '../../apps/user/src/migrate';
 import { createApp } from '../../apps/catalog/src/app';
 import { migrate as migrateCatalog } from '../../apps/catalog/src/database/migrate';
+import { createBorrowing } from '../../apps/borrowing/src/app';
+import { migrate as migrateBorrowing } from '../../apps/borrowing/src/migrate';
+import { createNotification } from '../../apps/notification/src/app';
+import { migrate as migrateNotification } from '../../apps/notification/src/migrate';
+import { storeItem } from '../../apps/notification/src/consumer';
 import { createGateway } from '../../apps/gateway/src/app';
 
+const notification = databasePool('notification', 'library_test');
+let notificationUrl: string;
+const borrowing = databasePool('borrowing', 'library_test');
+let borrowingUrl: string;
 const auth = databasePool('auth', 'library_test');
 const user = databasePool('profile', 'library_test');
 const catalog = databasePool('catalog', 'library_test');
@@ -42,10 +51,11 @@ async function listen(app: Express) {
   return 'http://127.0.0.1:' + address.port;
 }
 
-async function call(method: string, path: string, token?: string, body?: object, base = gateway) {
+async function call(method: string, path: string, token?: string, body?: object, base = gateway, key?: string) {
   const headers: Record<string, string> = {
     'content-type': 'application/json', 'x-request-id': run, 'x-user-id': 'other', 'x-role': 'librarian',
   };
+  if (key) headers['idempotency-key'] = key;
   if (token) headers.authorization = 'Bearer ' + token;
   const response = await fetch(base + '/v1/' + path, {
     method, headers, body: JSON.stringify(body), signal: AbortSignal.timeout(8000), redirect: 'error',
@@ -71,7 +81,11 @@ beforeAll(async () => {
   authUrl = await listen(createAuth(auth, redis, secret));
   userUrl = await listen(createUser(user, authUrl));
   catalogUrl = await listen(createApp(catalog, authUrl));
-  gateway = await listen(createGateway({ auth: authUrl, user: userUrl, catalog: catalogUrl }));
+  await transaction(borrowing, migrateBorrowing);
+  borrowingUrl = await listen(createBorrowing(borrowing, authUrl, catalogUrl));
+  await transaction(notification, migrateNotification);
+  notificationUrl = await listen(createNotification(notification, authUrl));
+  gateway = await listen(createGateway({ auth: authUrl, user: userUrl, catalog: catalogUrl, borrowing: borrowingUrl, notification: notificationUrl }));
   expect((await register(0)).status).toBe(201);
   expect((await register(1)).status).toBe(201);
   await auth.query("INSERT INTO auth.accounts(email,password_hash,role) VALUES ($1,$2,'librarian')",
@@ -87,7 +101,7 @@ afterAll(async () => {
     for (const key of denyKeys) await redis.del(key);
   } finally {
     redis.disconnect();
-    await Promise.all([auth.end(), user.end(), catalog.end()]);
+    await Promise.all([auth.end(), user.end(), catalog.end(), borrowing.end(), notification.end()]);
   }
 });
 
@@ -207,9 +221,58 @@ it('fails closed with Redis disconnected and persists logout for recovery', asyn
   const offline = connectRedis(true);
   offline.disconnect();
   const url = await listen(createAuth(auth, offline, secret));
-  const degraded = await listen(createGateway({ auth: url, user: userUrl, catalog: catalogUrl }));
+  const degraded = await listen(createGateway({ auth: url, user: userUrl, catalog: catalogUrl, borrowing: borrowingUrl, notification: notificationUrl }));
   expect((await call('GET', 'me', pair.accessToken, undefined, degraded)).status).toBe(503);
   expect((await call('GET', 'books', undefined, undefined, degraded)).status).toBe(200);
   expect((await call('POST', 'auth/logout', pair.accessToken, undefined, degraded)).status).toBe(503);
   expect((await refresh(pair.refreshToken)).status).toBe(401);
+});
+
+it('restricts copy creation and isolates member loans across the gateway', async () => {
+  const owner = (await login()).accessToken;
+  const other = (await login(1)).accessToken;
+  const staff = (await login(2)).accessToken;
+  const member = tokens.verify('Bearer ' + owner)!.sub;
+  const title = { ...book, id: 'b' + randomInt(100000000, 999999999) };
+  const copy = { id: 'c' + randomInt(100000000, 999999999), bookId: title.id };
+  for (const base of [gateway, borrowingUrl]) {
+    expect((await call('POST', 'copies', other, copy, base)).status).toBe(403);
+  }
+  expect((await call('POST', 'copies', staff, copy)).status).toBe(404);
+  expect((await call('POST', 'books', staff, title)).status).toBe(201);
+  let added = false;
+  try {
+    const created = await call('POST', 'copies', staff, copy);
+    added = created.status === 201;
+    expect(created.status).toBe(201);
+    expect((await call('POST', 'copies', staff, copy)).status).toBe(409);
+    const body = { copyId: copy.id };
+    expect((await call('POST', 'loans', owner, body)).status).toBe(400);
+    expect((await call('POST', 'loans', owner, { ...body, memberId: member }, gateway, run)).status).toBe(400);
+    const loan = await call('POST', 'loans', owner, body, gateway, run);
+    expect(loan.status).toBe(201);
+    expect(await call('POST', 'loans', owner, body, gateway, run)).toEqual(loan);
+    expect((await call('GET', 'loans?active=true', owner)).data.items).toEqual([loan.data]);
+    expect((await call('GET', 'loans?active=true', other)).data.items).toEqual([]);
+    const outbox = await borrowing.query('SELECT event FROM borrowing.outbox WHERE loan_id=$1', [loan.data.id]);
+    expect(outbox.rowCount).toBe(1);
+    expect(outbox.rows[0].event.correlationId).toBe(run);
+    await storeItem(notification, outbox.rows[0].event);
+    expect((await call('GET', 'notifications')).status).toBe(401);
+    expect((await call('GET', 'notifications', undefined, undefined, notificationUrl)).status).toBe(401);
+    expect((await call('GET', 'notifications', other)).data.items).toEqual([]);
+    expect((await call('GET', 'notifications', owner)).data.items).toMatchObject([
+      { loanId: loan.data.id, correlationId: run },
+    ]);
+    const path = 'loans/' + loan.data.id + '/return';
+    expect((await call('POST', path, other, {}, gateway, run)).status).toBe(403);
+    expect((await call('POST', path, owner, {}, gateway, run)).status).toBe(200);
+    expect((await call('GET', 'loans?active=true', owner)).data.items).toEqual([]);
+  } finally {
+    await notification.query('DELETE FROM notification.inbox WHERE recipient=$1', [member]);
+    await borrowing.query('DELETE FROM borrowing.idempotency WHERE member_id=$1', [member]);
+    await borrowing.query('DELETE FROM borrowing.loans WHERE member_id=$1', [member]);
+    if (added) await borrowing.query('DELETE FROM borrowing.copies WHERE id=$1', [copy.id]);
+    await catalog.query('DELETE FROM catalog.books WHERE id=$1', [title.id]);
+  }
 });

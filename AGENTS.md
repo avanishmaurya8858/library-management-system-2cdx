@@ -16,6 +16,6 @@ Build an interview-ready backend a developer can understand and run locally. Kee
 
 - Before phase 01, only the supplied Node scripts exist. Phase 01 creates the npm scripts. Afterwards run npm run lint, npm run typecheck, npm test, npm run test:integration and npm run build, plus the phase checks. Use npm ci after the initial lockfile has been generated.
 - Run node tools/catalog-check.mjs after phase 01 and node tools/loan-race.mjs after phase 03 whenever relevant. These checks exercise local endpoints. Keep their assertions intact. A mock run does not verify the real stack.
-- Use real PostgreSQL for concurrency and transaction tests. Use a real local Kafka broker for replay tests and Elasticsearch for indexing tests. Set bounded waits and clean up data created by tests only.
+- Use real PostgreSQL for concurrency and transaction tests. Use a real local RabbitMQ broker for replay tests and Elasticsearch for indexing tests. Set bounded waits and clean up data created by tests only.
 - Update PROGRESS.md with commands, actual results and unverified items. Record blocked checks separately. Keep demonstrated behavior separate from future design. Do not invent throughput, savings, deployment history or results.
 - Finish each phase with the main changed files, commands to run, a short request or event walkthrough, one design trade-off and a failure scenario. Leave Git commits and pushes to the owner unless requested.

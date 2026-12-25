@@ -14,8 +14,14 @@
     "dev:gateway": "node --conditions=library-source --import tsx apps/gateway/src/server.ts",
     "dev:auth": "node --conditions=library-source --import tsx apps/auth/src/server.ts",
     "dev:user": "node --conditions=library-source --import tsx apps/user/src/server.ts",
+    "dev:borrowing": "node --conditions=library-source --import tsx apps/borrowing/src/server.ts",
     "dev:catalog": "node --conditions=library-source --import tsx apps/catalog/src/server.ts",
-    "db:migrate": "node --conditions=library-source --import tsx apps/catalog/src/database/migrate.ts && node --conditions=library-source --import tsx apps/auth/src/migrate.ts && node --conditions=library-source --import tsx apps/user/src/migrate.ts",
+    "db:migrate": "node --conditions=library-source --import tsx apps/catalog/src/database/migrate.ts && node --conditions=library-source --import tsx apps/auth/src/migrate.ts && node --conditions=library-source --import tsx apps/user/src/migrate.ts && node --conditions=library-source --import tsx apps/borrowing/src/migrate.ts && node --conditions=library-source --import tsx apps/notification/src/migrate.ts",
+    "dev:notification": "node --conditions=library-source --import tsx apps/notification/src/server.ts",
+    "dev:relay": "node --conditions=library-source --import tsx apps/borrowing/src/relay-worker.ts",
+    "dev:consumer": "node --conditions=library-source --import tsx apps/notification/src/consumer-worker.ts",
+    "notifications:replay": "node --conditions=library-source --import tsx apps/notification/src/replay.ts",
+    "db:seed:copies": "node --conditions=library-source --import tsx apps/borrowing/src/seed.ts",
     "db:seed": "node --conditions=library-source --import tsx apps/catalog/src/database/seed.ts",
     "db:seed:librarian": "node --conditions=library-source --import tsx apps/auth/src/librarian.ts",
     "lint": "eslint apps packages tests",
@@ -25,6 +31,7 @@
     "test:integration": "jest --runInBand tests/integration"
   },
   "devDependencies": {
+    "@types/amqplib": "^0.10.7",
     "@eslint/js": "^10.0.1",
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",

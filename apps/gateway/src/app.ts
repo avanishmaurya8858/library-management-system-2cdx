@@ -1,9 +1,10 @@
 import type { RequestHandler } from 'express';
-import { bookId, localUrl } from '@library/contracts';
+import { bookId, loanId, localUrl } from '@library/contracts';
 import { fail, finish, httpApp, protect, unavailable } from '@library/runtime';
 
 export const localServices = {
   auth: localUrl('auth'), user: localUrl('user'), catalog: localUrl('catalog'),
+  borrowing: localUrl('borrowing'), notification: localUrl('notification'),
 };
 
 export function createGateway(urls = localServices) {
@@ -28,7 +29,14 @@ export function createGateway(urls = localServices) {
         if (!id.success) return fail(res, 400, 'INVALID_BOOK_ID', 'Invalid book ID');
         target = target.replace(':id', id.data);
       }
-      if (req.method === 'GET' && path === '/v1/books') target += new URL(req.originalUrl, base).search;
+      if (path === '/v1/loans/:id/return') {
+        const id = loanId.safeParse(req.params.id);
+        if (!id.success) return fail(res, 400, 'INVALID_LOAN_ID', 'Invalid loan ID');
+        target = target.replace(':id', id.data);
+      }
+      const key = req.get('idempotency-key');
+      if (key && path.startsWith('/v1/loans') && req.method === 'POST') headers['idempotency-key'] = key;
+      if (req.method === 'GET' && (path === '/v1/books' || path === '/v1/loans')) target += new URL(req.originalUrl, base).search;
       try {
         const upstream = await fetch(target, {
           method: req.method, headers,
@@ -56,5 +64,10 @@ export function createGateway(urls = localServices) {
   app.get('/v1/books/:id', forward(urls.catalog, '/v1/books/:id'));
   app.post('/v1/books', librarian, forward(urls.catalog, '/v1/books', true));
   app.put('/v1/books/:id', librarian, forward(urls.catalog, '/v1/books/:id', true));
+  app.post('/v1/copies', librarian, forward(urls.borrowing, '/v1/copies', true));
+  app.post('/v1/loans', member, forward(urls.borrowing, '/v1/loans', true));
+  app.post('/v1/loans/:id/return', member, forward(urls.borrowing, '/v1/loans/:id/return', true));
+  app.get('/v1/loans', member, forward(urls.borrowing, '/v1/loans', true));
+  app.get('/v1/notifications', member, forward(urls.notification, '/v1/notifications', true));
   return finish(app, 'gateway');
 }
