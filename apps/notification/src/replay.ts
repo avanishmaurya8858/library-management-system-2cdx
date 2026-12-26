@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { loanEvent } from '@library/contracts';
-import { openRabbit, publishLoan, databasePool, log } from '@library/runtime';
+import { fineExchange, loanExchange, inboxEvent } from '@library/contracts';
+import { openRabbit, publishEvent, databasePool, log } from '@library/runtime';
 
 async function replay() {
   const [, , id, correction] = process.argv;
@@ -10,10 +10,10 @@ async function replay() {
     const result = await pool.query('SELECT payload FROM notification.dead_letters WHERE id=$1', [id]);
     if (!result.rowCount) throw new Error('Unknown dead letter');
     const raw = correction ? await readFile(correction, 'utf8') : result.rows[0].payload.toString();
-    const event = loanEvent.parse(JSON.parse(raw));
-    const broker = await openRabbit();
+    const event = inboxEvent.parse(JSON.parse(raw));
+    const broker = await openRabbit(event.type === 'FineAssessed.v1' ? fineExchange : loanExchange);
     try {
-      await publishLoan(broker, event);
+      await publishEvent(broker, event);
     } finally {
       await broker.close();
     }

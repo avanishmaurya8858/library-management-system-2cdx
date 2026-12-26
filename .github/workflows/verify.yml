@@ -1,0 +1,58 @@
+name: Library verification
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  local:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      COMPOSE_PROJECT_NAME: library-ci-tests
+      EMBEDDING_PROVIDER: deterministic
+      ANSWER_PROVIDER: offline
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.12.0
+          cache: npm
+      - name: Install and check the workspace
+        run: |
+          node tools/check.mjs
+          npm ci
+          npm run local:setup
+          npm run lint
+          npm run typecheck
+          npm run build
+          node --check deploy/kind.mjs
+          node --check deploy/migrate.mjs
+          node deploy/kubernetes.mjs > /dev/null
+          npm test -- --silent
+      - name: Integration tests with real dependencies
+        run: |
+          docker compose --profile search up -d --wait --wait-timeout 210 postgres redis rabbitmq elasticsearch
+          npm run db:setup
+          npm run test:integration -- --silent
+          docker compose --profile search down --timeout 20
+      - name: Check minimal checkout and full recovery
+        env:
+          COMPOSE_PROJECT_NAME: library-ci-demo
+        run: |
+          node tools/stack.mjs minimal up
+          docker compose -f compose.yaml -f compose.stack.yaml --profile minimal exec -T catalog node /library/tools/catalog-check.mjs
+          node tools/loan-race.mjs
+          node tools/stack.mjs full up
+          node tools/identity-check.mjs
+          node tools/loan-race.mjs
+          node tools/demo.mjs
+      - name: Stop only this runner's projects
+        if: always()
+        run: |
+          if test -f .env; then
+            COMPOSE_PROJECT_NAME=library-ci-demo node tools/stack.mjs full down
+            docker compose --profile search down --timeout 20
+          fi

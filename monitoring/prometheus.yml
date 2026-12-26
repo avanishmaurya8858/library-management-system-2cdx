@@ -1,0 +1,45 @@
+global:
+  scrape_interval: 5s
+  scrape_timeout: 4s
+
+scrape_configs:
+  - job_name: gateway
+    static_configs:
+      - targets: ["host.docker.internal:3000"]
+  - job_name: auth
+    static_configs:
+      - targets: ["host.docker.internal:3001"]
+  - job_name: user
+    static_configs:
+      - targets: ["host.docker.internal:3002"]
+  - job_name: borrowing
+    static_configs:
+      - targets: ["host.docker.internal:3003"]
+  - job_name: catalog
+    static_configs:
+      - targets: ["host.docker.internal:3004"]
+  - job_name: fine
+    static_configs:
+      - targets: ["host.docker.internal:3005"]
+  - job_name: notification
+    static_configs:
+      - targets: ["host.docker.internal:3006"]
+  - job_name: search
+    static_configs:
+      - targets: ["host.docker.internal:3007"]
+  - job_name: report
+    static_configs:
+      - targets: ["host.docker.internal:3008"]
+  - job_name: notification-worker
+    static_configs:
+      - targets: ["host.docker.internal:3016"]
+  - job_name: rabbitmq
+    metrics_path: /metrics/detailed
+    params:
+      family: [queue_coarse_metrics]
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+    metric_relabel_configs:
+      - source_labels: [__name__, queue]
+        regex: 'rabbitmq_detailed_queue_messages;(report|notification|fine|search)[.]library[.](loans|fines|catalog)[.]v1'
+        action: keep

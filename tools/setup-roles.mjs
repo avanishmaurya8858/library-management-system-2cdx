@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 
 const env = { ...parseEnv(readFileSync('.env', 'utf8')), ...process.env };
-for (const role of ['auth', 'profile', 'borrowing', 'notification']) {
+for (const role of ['auth', 'profile', 'borrowing', 'notification', 'fine', 'report', 'search']) {
   const name = role.toUpperCase() + '_PASSWORD';
   if (!env[name]) throw new Error('Run npm run local:setup first');
   const result = spawnSync('docker', [

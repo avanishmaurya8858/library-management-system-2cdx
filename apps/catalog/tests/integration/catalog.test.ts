@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
 import request from 'supertest';
+import { BookRepository } from '../../src/books/book.repository';
 import { createApp } from '../../src/app';
 import { createPool } from '../../src/database/pool';
 import { migrate } from '../../src/database/migrate';
@@ -38,9 +39,11 @@ afterAll(async () => {
   await pool.end();
 });
 
-it('applies one migration and stores one row per fixture after two seeds', async () => {
-  const versions = await client.query('SELECT version FROM catalog.schema_migrations');
-  expect(versions.rows).toEqual([{ version: '001_create_books.sql' }]);
+it('applies each migration once and emits one event per fixture after two seeds', async () => {
+  const versions = await client.query('SELECT version FROM catalog.schema_migrations ORDER BY version');
+  expect(versions.rows).toEqual([{ version: '001_create_books.sql' }, { version: '002_book_outbox.sql' }]);
+  const events = await client.query('SELECT event FROM catalog.outbox ORDER BY book_id');
+  expect(events.rows.map(row => row.event.data)).toEqual(fixtures.map((entry: object) => ({ ...entry, revision: 1 })));
   const rows = await client.query('SELECT id, title, author, summary FROM catalog.books ORDER BY id');
   expect(rows.rows).toEqual(fixtures);
 });
@@ -130,5 +133,37 @@ it('correlates a database error with its request without exposing SQL or query s
   } finally {
     output.mockRestore();
     await client.query('ROLLBACK TO SAVEPOINT missing_column');
+  }
+});
+
+it('rolls back the book revision if the outbox rejects the same write', async () => {
+  await client.query('SAVEPOINT rejected_event');
+  try {
+    await client.query('ALTER TABLE catalog.outbox ADD CHECK (version < 2)');
+    await client.query('SAVEPOINT before_update');
+    const books = new BookRepository(client);
+    await expect(books.update({ ...fixtures[0], title: 'Must roll back' })).rejects.toMatchObject({ code: '23514' });
+    await client.query('ROLLBACK TO SAVEPOINT before_update');
+    expect(await books.snapshots('', 1)).toEqual([{ ...fixtures[0], revision: 1 }]);
+  } finally {
+    await client.query('ROLLBACK TO SAVEPOINT rejected_event');
+  }
+});
+
+it('measures pending age from the event time even after a retry is scheduled', async () => {
+  await client.query('SAVEPOINT age');
+  const sample = async () => {
+    const { text } = await request(server).get('/metrics').expect(200);
+    const line = text.split('\n').find(value => value.startsWith('library_outbox_oldest_pending_seconds{'));
+    return Number(line?.split(' ').at(-1));
+  };
+  try {
+    await client.query(`UPDATE catalog.outbox SET next_attempt=now()+interval '10 seconds',
+      event=jsonb_set(event,'{occurredAt}',to_jsonb(now()-interval '3 minutes'))`);
+    expect(await sample()).toBeCloseTo(180);
+    await client.query('UPDATE catalog.outbox SET sent_at=now()');
+    expect(await sample()).toBe(0);
+  } finally {
+    await client.query('ROLLBACK TO SAVEPOINT age');
   }
 });

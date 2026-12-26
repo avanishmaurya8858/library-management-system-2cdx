@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "@prometheus-io/client": "0.16.1",
     "amqplib": "^0.10.9",
     "zod": "^4.1.12",
     "@library/contracts": "*",

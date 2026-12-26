@@ -1,9 +1,10 @@
+import { containerNetwork, networkHost } from '@library/contracts';
 import Redis from 'ioredis';
 import { localPort, log } from '@library/runtime';
 
 export function connectRedis(test = false) {
   const redis = new Redis({
-    host: '127.0.0.1', port: localPort('REDIS_PORT', 6380),
+    host: networkHost('redis'), port: localPort('REDIS_PORT', containerNetwork() ? 6379 : 6380),
     db: test ? 1 : 0,
     keyPrefix: 'library:denied:',
     enableOfflineQueue: false,

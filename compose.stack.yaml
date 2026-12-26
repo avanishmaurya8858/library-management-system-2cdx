@@ -1,0 +1,190 @@
+# Merge over compose.yaml using tools/stack.mjs. Only the gateway and
+# loopback monitoring UI/metrics are published by the application profiles.
+x-app: &app
+  pull_policy: never
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  stop_grace_period: 20s
+  init: true
+  tmpfs: [/tmp]
+
+x-check: &check
+  interval: 5s
+  timeout: 5s
+  retries: 25
+  start_period: 10s
+
+services:
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  rabbitmq:
+    ports: !reset []
+  elasticsearch:
+    profiles: !override [full]
+    ports: !reset []
+  prometheus:
+    profiles: !override [full]
+    volumes:
+      - ./monitoring/containers.yml:/etc/prometheus/prometheus.yml:ro
+  grafana:
+    profiles: !override [full]
+
+  migrate:
+    <<: *app
+    profiles: [setup]
+    image: library-migrate:${LIBRARY_TAG:-p10}
+    build: {context: ., target: migrate}
+    environment:
+      SEED_DEMO: "true"
+      AUTH_PASSWORD: ${AUTH_PASSWORD:?Run npm run local:setup}
+      PROFILE_PASSWORD: ${PROFILE_PASSWORD:?Run npm run local:setup}
+      BORROWING_PASSWORD: ${BORROWING_PASSWORD:?Run npm run local:setup}
+      CATALOG_PASSWORD: ${CATALOG_PASSWORD:?Run npm run local:setup}
+      FINE_PASSWORD: ${FINE_PASSWORD:?Run npm run local:setup}
+      NOTIFICATION_PASSWORD: ${NOTIFICATION_PASSWORD:?Run npm run local:setup}
+      SEARCH_PASSWORD: ${SEARCH_PASSWORD:?Run npm run local:setup}
+      REPORT_PASSWORD: ${REPORT_PASSWORD:?Run npm run local:setup}
+      LIBRARIAN_EMAIL: ${LIBRARIAN_EMAIL:?Run npm run local:setup}
+      LIBRARIAN_PASSWORD: ${LIBRARIAN_PASSWORD:?Run npm run local:setup}
+
+  gateway:
+    <<: *app
+    profiles: [minimal, full]
+    image: library-gateway:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: gateway}}
+    environment:
+      GATEWAY_SCOPE: ${GATEWAY_SCOPE:-full}
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  auth:
+    <<: *app
+    profiles: [minimal, full]
+    image: library-auth:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: auth}}
+    environment:
+      AUTH_PASSWORD: ${AUTH_PASSWORD:?Run npm run local:setup}
+      JWT_SECRET: ${JWT_SECRET:?Run npm run local:setup}
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  user:
+    <<: *app
+    profiles: [full]
+    image: library-user:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: user}}
+    environment:
+      PROFILE_PASSWORD: ${PROFILE_PASSWORD:?Run npm run local:setup}
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  borrowing:
+    <<: *app
+    profiles: [minimal, full]
+    image: library-borrowing:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: borrowing}}
+    environment:
+      BORROWING_PASSWORD: ${BORROWING_PASSWORD:?Run npm run local:setup}
+      FINE_SERVICE_TOKEN: ${FINE_SERVICE_TOKEN:?Run npm run local:setup}
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  catalog:
+    <<: *app
+    profiles: [minimal, full]
+    image: library-catalog:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: catalog}}
+    environment:
+      CATALOG_PASSWORD: ${CATALOG_PASSWORD:?Run npm run local:setup}
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3004/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  fine:
+    <<: *app
+    profiles: [minimal, full]
+    image: library-fine:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: fine}}
+    environment:
+      FINE_PASSWORD: ${FINE_PASSWORD:?Run npm run local:setup}
+      FINE_SERVICE_TOKEN: ${FINE_SERVICE_TOKEN:?Run npm run local:setup}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run npm run local:setup}
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3005/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  notification:
+    <<: *app
+    profiles: [full]
+    image: library-notification:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: notification}}
+    environment:
+      NOTIFICATION_PASSWORD: ${NOTIFICATION_PASSWORD:?Run npm run local:setup}
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3006/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  search:
+    <<: *app
+    profiles: [full]
+    image: library-search:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: search}}
+    environment:
+      SEARCH_PASSWORD: ${SEARCH_PASSWORD:?Run npm run local:setup}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run npm run local:setup}
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-deterministic}
+      ANSWER_PROVIDER: ${ANSWER_PROVIDER:-offline}
+    volumes:
+      - ./.local/answers:/library/apps/search/.local/answers:ro
+      - ./.local/embeddings:/library/apps/search/.local/embeddings:ro
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3007/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  report:
+    <<: *app
+    profiles: [full]
+    image: library-report:${LIBRARY_TAG:-p10}
+    build: {context: ., target: application, args: {APP: report}}
+    environment:
+      REPORT_PASSWORD: ${REPORT_PASSWORD:?Run npm run local:setup}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run npm run local:setup}
+    healthcheck:
+      <<: *check
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3008/health/ready').then(r=>process.exit(r.ok?0:1))"]
+
+  loan-relay:
+    <<: *app
+    profiles: [minimal, full]
+    image: library-borrowing:${LIBRARY_TAG:-p10}
+    command: ["node", "dist/relay-worker.js"]
+    environment:
+      BORROWING_PASSWORD: ${BORROWING_PASSWORD:?Run npm run local:setup}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run npm run local:setup}
+
+  catalog-relay:
+    <<: *app
+    profiles: [full]
+    image: library-catalog:${LIBRARY_TAG:-p10}
+    command: ["node", "dist/relay-worker.js"]
+    environment:
+      CATALOG_PASSWORD: ${CATALOG_PASSWORD:?Run npm run local:setup}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run npm run local:setup}
+
+  notification-worker:
+    <<: *app
+    profiles: [full]
+    image: library-notification:${LIBRARY_TAG:-p10}
+    command: ["node", "dist/consumer-worker.js"]
+    environment:
+      NOTIFICATION_PASSWORD: ${NOTIFICATION_PASSWORD:?Run npm run local:setup}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?Run npm run local:setup}

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import express, { type ErrorRequestHandler, type Express, type Response } from 'express';
-import { ports, type Service } from '@library/contracts';
+import { metrics, type Sensors } from './metrics';
+import { bindHost, ports, type Service } from '@library/contracts';
 
 export function log(service: string, event: string, fields: Record<string, string | number> = {}) {
   console.log(JSON.stringify({ time: new Date().toISOString(), service, event, ...fields }));
@@ -15,9 +16,13 @@ export function fail(res: Response, status: number, code: string, message: strin
   res.status(status).json({ error: { code, message } });
 }
 
-export function httpApp(service: Service, ready: () => Promise<unknown>) {
+export function httpApp(service: Service, ready: () => Promise<unknown>, sensors?: Sensors) {
   const app = express();
   app.disable('x-powered-by');
+  const { observe, registry } = metrics(service, sensors);
+  app.get('/metrics', async (_req, res) => {
+    res.set('Content-Type', registry.contentType).send(await registry.metrics());
+  });
   app.use((req, res, next) => {
     const incoming = req.get('x-request-id');
     const requestId = incoming && /^[a-zA-Z0-9_-]{1,64}$/.test(incoming) ? incoming : randomUUID();
@@ -25,12 +30,16 @@ export function httpApp(service: Service, ready: () => Promise<unknown>) {
     res.setHeader('X-Request-Id', requestId);
     res.setHeader('Cache-Control', 'no-store');
     res.on('finish', () => {
+      // Only the registered Express template is a metric label. Never use the URL or IDs.
+      const route = req.route?.path ?? 'unmatched';
+      const duration = performance.now() - start;
+      observe(req.method, route, res.statusCode, duration / 1000);
       log(service, 'http.request', {
         requestId,
         method: req.method,
-        route: req.route?.path ?? 'unmatched',
+        route,
         status: res.statusCode,
-        durationMs: Math.round(performance.now() - start),
+        durationMs: Math.round(duration),
       });
     });
     next();
@@ -69,7 +78,7 @@ export function finish(app: Express, service: Service) {
 
 export function serve(service: Service, app: Express, close: () => Promise<void>) {
   const port = ports[service];
-  const server = app.listen(port, '127.0.0.1', (error?: Error) => {
+  const server = app.listen(port, bindHost(), (error?: Error) => {
     if (error) {
       log(service, 'server.failed', { code: errorCode(error) });
       process.exitCode = 1;

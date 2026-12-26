@@ -1,0 +1,16 @@
+{
+  "name": "@library/search",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "3.8.1",
+    "pg": "^8.16.3",
+    "zod": "^4.1.12",
+    "@library/contracts": "*",
+    "express": "^5.1.0",
+    "@library/runtime": "*"
+  }
+}

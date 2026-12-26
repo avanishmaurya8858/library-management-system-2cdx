@@ -7,11 +7,13 @@ export function createNotification(pool: Pool, authUrl = localUrl('auth')) {
   app.get('/v1/notifications', protect(authUrl), async (_req, res) => {
     const items = await pool.query(
       `SELECT event_id AS "eventId", kind AS type, loan_id AS "loanId", copy_id AS "copyId",
-              occurred_at AS "occurredAt", correlation_id AS "correlationId"
+              occurred_at AS "occurredAt", correlation_id AS "correlationId",
+              fine_id AS "fineId", amount_paise AS "amountPaise"
        FROM notification.inbox WHERE recipient=$1 ORDER BY received_at DESC,event_id`,
       [res.locals.actor.sub],
     );
-    res.json({ items: items.rows });
+    res.json({ items: items.rows.map(({ fineId, amountPaise, ...item }) =>
+      fineId ? { ...item, fineId, amountPaise } : item) });
   });
   return finish(app, 'notification');
 }

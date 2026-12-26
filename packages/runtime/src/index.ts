@@ -4,3 +4,6 @@ export * from './http';
 export * from './access';
 export * from './worker';
 export * from './rabbit';
+export * from './outbox';
+export * from './metrics';
+export * from './sse';

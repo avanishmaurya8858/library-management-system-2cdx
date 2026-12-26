@@ -34,20 +34,25 @@ export class LoanRepository {
     return result.rows;
   }
 
+  async replay(member: string, key: string, action: Action, db: Pool | PoolClient = this.pool): Promise<Result | undefined> {
+    const saved = await db.query<{ matches: boolean; status: number; response: object }>(
+      `SELECT request=$4::jsonb AS matches, status, response FROM borrowing.idempotency
+       WHERE member_id=$1 AND operation=$2 AND key=$3`, [member, action.operation, key, action],
+    );
+    const prior = saved.rows[0];
+    if (!prior) return;
+    if (!prior.matches) return rejection(409, 'IDEMPOTENCY_MISMATCH', 'Key used for another request');
+    return { status: prior.status, body: prior.response };
+  }
+
   execute(member: string, key: string, action: Action, correlationId: string = randomUUID()): Promise<Result> {
     return transaction(this.pool, async client => {
       const scope = [member, action.operation, key];
       // A hash collision only delays unrelated requests. Lookup uses the full key.
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [JSON.stringify(scope)]);
-      const saved = await client.query<{ matches: boolean; status: number; response: object }>(
-        `SELECT request=$4::jsonb AS matches, status, response FROM borrowing.idempotency
-         WHERE member_id=$1 AND operation=$2 AND key=$3`, [...scope, action],
-      );
-      const prior = saved.rows[0];
-      if (prior) {
-        if (!prior.matches) return rejection(409, 'IDEMPOTENCY_MISMATCH', 'Key used for another request');
-        return { status: prior.status, body: prior.response };
-      }
+      // Recheck under the lock in case another checkout committed while Fine was responding.
+      const prior = await this.replay(member, key, action, client);
+      if (prior) return prior;
 
       const result = action.operation === 'checkout'
         ? await this.checkout(client, member, action.copyId)

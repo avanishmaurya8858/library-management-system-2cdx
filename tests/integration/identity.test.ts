@@ -1,7 +1,7 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
-import type { Express } from 'express';
+import express, { type Express } from 'express';
 import jwt from 'jsonwebtoken';
 import { databasePool, transaction } from '@library/runtime';
 import { createAuth } from '../../apps/auth/src/app';
@@ -18,8 +18,18 @@ import { migrate as migrateBorrowing } from '../../apps/borrowing/src/migrate';
 import { createNotification } from '../../apps/notification/src/app';
 import { migrate as migrateNotification } from '../../apps/notification/src/migrate';
 import { storeItem } from '../../apps/notification/src/consumer';
+import { createFine } from '../../apps/fine/src/app';
+import { migrate as migrateFine } from '../../apps/fine/src/migrate';
+import { EligibilityBreaker, fineLookup } from '../../apps/borrowing/src/eligibility';
+import { migrate as migrateReport } from '../../apps/report/src/migrate';
+import { createReport } from '../../apps/report/src/app';
 import { createGateway } from '../../apps/gateway/src/app';
 
+const report = databasePool('report', 'library_test');
+let reportUrl: string;
+const fine = databasePool('fine', 'library_test');
+let fineUrl: string;
+const fineSecret = randomUUID();
 const notification = databasePool('notification', 'library_test');
 let notificationUrl: string;
 const borrowing = databasePool('borrowing', 'library_test');
@@ -82,10 +92,16 @@ beforeAll(async () => {
   userUrl = await listen(createUser(user, authUrl));
   catalogUrl = await listen(createApp(catalog, authUrl));
   await transaction(borrowing, migrateBorrowing);
-  borrowingUrl = await listen(createBorrowing(borrowing, authUrl, catalogUrl));
+  await transaction(fine, migrateFine);
+  fineUrl = await listen(createFine(fine, authUrl, fineSecret));
+  borrowingUrl = await listen(createBorrowing(borrowing, authUrl, catalogUrl,
+    new EligibilityBreaker(fineLookup(fineUrl, fineSecret))));
   await transaction(notification, migrateNotification);
   notificationUrl = await listen(createNotification(notification, authUrl));
-  gateway = await listen(createGateway({ auth: authUrl, user: userUrl, catalog: catalogUrl, borrowing: borrowingUrl, notification: notificationUrl }));
+  await transaction(report, migrateReport);
+  reportUrl = await listen(createReport(report, authUrl));
+  gateway = await listen(createGateway({ auth: authUrl, user: userUrl, catalog: catalogUrl,
+    borrowing: borrowingUrl, notification: notificationUrl, fine: fineUrl }, undefined, reportUrl));
   expect((await register(0)).status).toBe(201);
   expect((await register(1)).status).toBe(201);
   await auth.query("INSERT INTO auth.accounts(email,password_hash,role) VALUES ($1,$2,'librarian')",
@@ -101,7 +117,7 @@ afterAll(async () => {
     for (const key of denyKeys) await redis.del(key);
   } finally {
     redis.disconnect();
-    await Promise.all([auth.end(), user.end(), catalog.end(), borrowing.end(), notification.end()]);
+    await Promise.all([auth.end(), user.end(), catalog.end(), borrowing.end(), notification.end(), fine.end(), report.end()]);
   }
 });
 
@@ -221,7 +237,7 @@ it('fails closed with Redis disconnected and persists logout for recovery', asyn
   const offline = connectRedis(true);
   offline.disconnect();
   const url = await listen(createAuth(auth, offline, secret));
-  const degraded = await listen(createGateway({ auth: url, user: userUrl, catalog: catalogUrl, borrowing: borrowingUrl, notification: notificationUrl }));
+  const degraded = await listen(createGateway({ auth: url, user: userUrl, catalog: catalogUrl, borrowing: borrowingUrl, notification: notificationUrl, fine: fineUrl }));
   expect((await call('GET', 'me', pair.accessToken, undefined, degraded)).status).toBe(503);
   expect((await call('GET', 'books', undefined, undefined, degraded)).status).toBe(200);
   expect((await call('POST', 'auth/logout', pair.accessToken, undefined, degraded)).status).toBe(503);
@@ -275,4 +291,127 @@ it('restricts copy creation and isolates member loans across the gateway', async
     if (added) await borrowing.query('DELETE FROM borrowing.copies WHERE id=$1', [copy.id]);
     await catalog.query('DELETE FROM catalog.books WHERE id=$1', [title.id]);
   }
+});
+
+it('enforces recorded balances on fresh checkouts and keeps fees and eligibility private', async () => {
+  const owner = (await login()).accessToken;
+  const other = (await login(1)).accessToken;
+  const member = tokens.verify('Bearer ' + owner)!.sub;
+  const copyId = 'c' + randomInt(100000000, 999999999);
+  const key = randomUUID();
+  const checkout = (token: string, id: string) => call('POST', 'loans', token, { copyId }, gateway, id);
+  for (const base of [fineUrl, gateway]) {
+    expect((await call('GET', 'fines', undefined, undefined, base)).status).toBe(401);
+    const privateCall = await fetch(base + '/internal/eligibility', {
+      method: 'POST', headers: { authorization: 'Bearer ' + owner }, signal: AbortSignal.timeout(3000),
+    });
+    expect(privateCall.status).toBe(base === gateway ? 404 : 401);
+    await privateCall.body?.cancel();
+  }
+  const staff = (await login(2)).accessToken;
+  const title = { ...book, id: 'b' + randomInt(100000000, 999999999) };
+  expect((await call('POST', 'books', staff, title)).status).toBe(201);
+  let added = false;
+  try {
+    added = (await call('POST', 'copies', staff, { id: copyId, bookId: title.id })).status === 201;
+    expect(added).toBe(true);
+    await fine.query('INSERT INTO fine.ledger(member_id,amount_paise) VALUES ($1,4999)', [member]);
+    const first = await checkout(owner, key);
+    expect(first.status).toBe(201);
+    await fine.query('UPDATE fine.ledger SET amount_paise=5000 WHERE member_id=$1', [member]);
+    expect((await call('GET', 'fines', owner)).data).toMatchObject({
+      balancePaise: 5000, items: [{ amountPaise: 5000 }],
+    });
+    expect((await call('GET', 'fines?memberId=' + member, other)).data).toEqual({ items: [], balancePaise: 0 });
+    for (let i = 0; i < 4; i++) {
+      expect(await checkout(owner, randomUUID())).toMatchObject({
+        status: 403, data: { error: { code: 'FINE_LIMIT_REACHED' } },
+      });
+    }
+    expect(await checkout(owner, key)).toEqual(first);
+    expect((await checkout(other, randomUUID())).status).toBe(409);
+    expect((await call('POST', 'loans/' + first.data.id + '/return', owner, {}, gateway, key)).status).toBe(200);
+  } finally {
+    await fine.query('DELETE FROM fine.ledger WHERE member_id=$1', [member]);
+    await borrowing.query('DELETE FROM borrowing.idempotency WHERE member_id=$1', [member]);
+    await borrowing.query('DELETE FROM borrowing.loans WHERE member_id=$1', [member]);
+    if (added) await borrowing.query('DELETE FROM borrowing.copies WHERE id=$1', [copyId]);
+    await catalog.query('DELETE FROM catalog.books WHERE id=$1', [title.id]);
+  }
+});
+
+it('returns during Fine downtime, replays completed requests, and forwards Retry-After on timeout and open circuit', async () => {
+  const owner = (await login()).accessToken;
+  const member = tokens.verify('Bearer ' + owner)!.sub;
+  const copyId = 'c' + randomInt(100000000, 999999999);
+  const key = randomUUID();
+  let now = 0;
+  let calls = 0;
+  const slow = express();
+  slow.post('/internal/eligibility', (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.write('{'); // Stall the response body so the deadline must cover JSON consumption too.
+  });
+  const slowUrl = await listen(slow);
+  const temporaryFine = await listen(createFine(fine, authUrl, fineSecret));
+  const temporaryServer = servers.at(-1)!;
+  let url = temporaryFine;
+  const breaker = new EligibilityBreaker((subject, trace) => {
+    calls++;
+    return fineLookup(url, fineSecret, url === slowUrl ? 100 : 1500)(subject, trace);
+  }, () => now);
+  const borrower = await listen(createBorrowing(borrowing, authUrl, catalogUrl, breaker));
+  const base = await listen(createGateway({ auth: authUrl, user: userUrl, catalog: catalogUrl,
+    borrowing: borrower, notification: notificationUrl, fine: temporaryFine }));
+  const checkout = (id: string, copy = copyId) => call('POST', 'loans', owner, { copyId: copy }, base, id);
+  const blocked = async (delay: string) => {
+    const response = await fetch(base + '/v1/loans', {
+      method: 'POST', headers: { authorization: 'Bearer ' + owner, 'content-type': 'application/json',
+        'idempotency-key': randomUUID() }, body: JSON.stringify({ copyId }), signal: AbortSignal.timeout(4000),
+    });
+    expect(response.status).toBe(503);
+    expect(response.headers.get('retry-after')).toBe(delay);
+    expect(await response.json()).toMatchObject({ error: { code: 'FINE_UNAVAILABLE' } });
+  };
+  await borrowing.query('INSERT INTO borrowing.copies(id,book_id) VALUES ($1,$2)', [copyId, 'b01']);
+  try {
+    const loan = await checkout(key);
+    expect(loan.status).toBe(201);
+    await new Promise<void>(resolve => temporaryServer.close(() => resolve()));
+    expect(await checkout(key)).toEqual(loan);
+    expect((await checkout(key, 'c01')).status).toBe(409);
+    expect(calls).toBe(1);
+    await blocked('1');
+    const path = 'loans/' + loan.data.id + '/return';
+    expect((await call('POST', path, owner, {}, base, key)).status).toBe(200);
+    expect(calls).toBe(2);
+    url = slowUrl;
+    await blocked('1');
+    await blocked('5');
+    url = fineUrl;
+    await blocked('5');
+    expect(await checkout(key)).toEqual(loan);
+    expect(calls).toBe(4);
+    now = 5000;
+    expect((await checkout(randomUUID())).status).toBe(201);
+    expect(calls).toBe(5);
+  } finally {
+    await borrowing.query('DELETE FROM borrowing.idempotency WHERE member_id=$1', [member]);
+    await borrowing.query('DELETE FROM borrowing.loans WHERE member_id=$1', [member]);
+    await borrowing.query('DELETE FROM borrowing.copies WHERE id=$1', [copyId]);
+  }
+});
+
+it('requires a verified librarian on both the gateway and direct Report routes', async () => {
+  const path = 'reports/daily?from=2040-01-01&to=2040-01-02';
+  const member = (await login()).accessToken;
+  const staff = (await login(2)).accessToken;
+  for (const base of [gateway, reportUrl]) {
+    expect((await call('GET', path, undefined, undefined, base)).status).toBe(401);
+    expect((await call('GET', path, member, undefined, base)).status).toBe(403);
+    const result = await call('GET', path, staff, undefined, base);
+    expect(result.status).toBe(200);
+    expect(result.data.items.map((row: { date: string }) => row.date)).toEqual(['2040-01-01', '2040-01-02']);
+  }
+  expect((await call('GET', 'reports/daily?from=bad', staff)).status).toBe(400);
 });

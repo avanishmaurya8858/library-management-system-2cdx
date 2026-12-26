@@ -1,12 +1,14 @@
 import type { Pool } from 'pg';
 import { loanId, localUrl } from '@library/contracts';
 import { fail, finish, httpApp, protect, unavailable } from '@library/runtime';
+import { EligibilityBreaker } from './eligibility';
 import * as input from './inputs';
 import { LoanRepository } from './repository';
 
-export function createBorrowing(pool: Pool, authUrl = localUrl('auth'), catalogUrl = localUrl('catalog')) {
+export function createBorrowing(pool: Pool, authUrl = localUrl('auth'), catalogUrl = localUrl('catalog'),
+  eligibility = new EligibilityBreaker()) {
   const loans = new LoanRepository(pool);
-  const app = httpApp('borrowing', () => loans.ready());
+  const app = httpApp('borrowing', () => loans.ready(), { outbox: pool, breaker: () => eligibility.state() });
   const member = protect(authUrl);
 
   app.post('/v1/copies', protect(authUrl, 'librarian'), async (req, res) => {
@@ -32,9 +34,21 @@ export function createBorrowing(pool: Pool, authUrl = localUrl('auth'), catalogU
     const key = input.key.safeParse(req.get('idempotency-key'));
     const payload = input.checkout.safeParse(req.body);
     if (!key.success || !payload.success) return fail(res, 400, 'INVALID_CHECKOUT', 'Expected Idempotency-Key and copyId');
-    const result = await loans.execute(res.locals.actor.sub, key.data, {
-      operation: 'checkout', copyId: payload.data.copyId,
-    }, String(res.getHeader('X-Request-Id')));
+    const subject = res.locals.actor.sub;
+    const requestId = String(res.getHeader('X-Request-Id'));
+    const action = { operation: 'checkout', copyId: payload.data.copyId } as const;
+    const prior = await loans.replay(subject, key.data, action);
+    if (prior) return res.status(prior.status).json(prior.body);
+
+    const decision = await eligibility.check(subject, requestId);
+    if (decision !== 'allow') {
+      const concurrent = await loans.replay(subject, key.data, action);
+      if (concurrent) return res.status(concurrent.status).json(concurrent.body);
+      if (decision === 'deny') return fail(res, 403, 'FINE_LIMIT_REACHED', 'Recorded unpaid fines reached the borrowing limit');
+      res.set('Retry-After', String(decision.retryAfter));
+      return fail(res, 503, 'FINE_UNAVAILABLE', 'Eligibility check unavailable. Retry later');
+    }
+    const result = await loans.execute(subject, key.data, action, requestId);
     res.status(result.status).json(result.body);
   });
 

@@ -6,6 +6,8 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "graphql": "^16.11.0",
+    "dataloader": "^2.2.3",
     "zod": "^4.1.12",
     "@library/contracts": "*",
     "express": "^5.1.0",
